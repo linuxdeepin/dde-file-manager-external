@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2023 UnionTech Software Technology Co., Ltd.
+// SPDX-FileCopyrightText: 2023-2026 UnionTech Software Technology Co., Ltd.
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -36,6 +36,7 @@ protected slots:
     void stopPreview();
     void onThmeChanged();
     void repaintItem(const QString &);
+    void onScreensaverRefetched();
 private:
     ScreensaverProvider *provider = nullptr;
     QVBoxLayout *mainLayout = nullptr;
