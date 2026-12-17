@@ -113,6 +113,10 @@ void ScreensaverSettingPlugin::initSearchData()
 
 void ScreensaverSettingPlugin::active()
 {
+    // 每次进入页面重新取一次，保证 dcc 运行期间配置被改过时缩略图也是最新的
+    if (provider)
+        provider->fecthData();
+
     auto window = new ScreensaverWindow;
     window->initialize(provider);
     window->reset();

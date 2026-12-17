@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2023 UnionTech Software Technology Co., Ltd.
+// SPDX-FileCopyrightText: 2023-2026 UnionTech Software Technology Co., Ltd.
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -13,6 +13,12 @@
 #include "common/thumbnailcacheutils.h"
 
 using namespace dfm_wallpapersetting;
+
+static constexpr char kCustomCfgAppId[] { "org.deepin.screensaver" };
+static constexpr char kCustomCfgName[] { "org.deepin.customscreensaver" };
+static constexpr char kSlideshowPath[] { "slideshowPath" };
+static constexpr int kRefreshDebounceMs = 300;
+static constexpr int kMaxRefreshRetryCount = 20;
 
 ScreensaverWorker::ScreensaverWorker(ScreenSaverIfs *ifs, QObject *parent)
     : QObject(parent)
@@ -154,6 +160,8 @@ void ScreensaverProvider::setScreensaver(const QList<ItemNodePtr> &items)
     qDebug() << "get screensaver list" << items.size() << "current thread" << QThread::currentThread() << "main:" << qApp->thread();
     screensavers = items;
     screensaverMtx.unlock();
+
+    emit screensaverRefetched();
 }
 
 void ScreensaverProvider::setThumbnail(const QString &item, const QPixmap &pix)
@@ -184,6 +192,20 @@ ScreensaverProvider::ScreensaverProvider(QObject *parent) : QObject(parent)
 
     connect(worker, &ScreensaverWorker::pushScreensaver, this, &ScreensaverProvider::setScreensaver, Qt::DirectConnection);
     connect(worker, &ScreensaverWorker::pushThumbnail, this, &ScreensaverProvider::setThumbnail, Qt::QueuedConnection);
+
+    // 自定义屏保的图片目录变化后重新取数，保证缩略图不用退出重进就能更新
+    refreshTimer = new QTimer(this);
+    refreshTimer->setSingleShot(true);
+    refreshTimer->setInterval(kRefreshDebounceMs);
+    connect(refreshTimer, &QTimer::timeout, this, &ScreensaverProvider::refetchScreensaver);
+
+    customCfg = DTK_CORE_NAMESPACE::DConfig::create(kCustomCfgAppId, kCustomCfgName, "", this);
+    if (customCfg) {
+        connect(customCfg, &DTK_CORE_NAMESPACE::DConfig::valueChanged,
+                this, &ScreensaverProvider::onCustomConfigChanged);
+    } else {
+        qWarning() << "cannot create custom screensaver config, thumbnail refreshes only when page re-entered";
+    }
 }
 
 ScreensaverProvider::~ScreensaverProvider()
@@ -199,13 +221,41 @@ ScreensaverProvider::~ScreensaverProvider()
     worker = nullptr;
 }
 
-void ScreensaverProvider::fecthData()
+bool ScreensaverProvider::fecthData()
 {
     // get picture
     if (screensaverMtx.tryLock(1)) {
         QMetaObject::invokeMethod(worker, "requestResource", Qt::QueuedConnection);
+        return true;
+    }
+
+    qWarning() << "screensaver is locked...";
+    return false;
+}
+
+void ScreensaverProvider::onCustomConfigChanged(const QString &key)
+{
+    if (key != kSlideshowPath)
+        return;
+
+    // 用户可能连续切换目录，去抖后统一重新取数
+    refreshRetryCount = 0;
+    refreshTimer->start();
+}
+
+void ScreensaverProvider::refetchScreensaver()
+{
+    if (fecthData()) {
+        refreshRetryCount = 0;
+        return;
+    }
+
+    // 上一次取数尚未结束，稍后重试，避免本次配置变更被丢弃
+    if (++refreshRetryCount <= kMaxRefreshRetryCount) {
+        refreshTimer->start();
     } else {
-        qWarning() << "screensaver is locked...";
+        refreshRetryCount = 0;
+        qWarning() << "refresh screensaver thumbnail failed: screensaver is still busy";
     }
 }
 

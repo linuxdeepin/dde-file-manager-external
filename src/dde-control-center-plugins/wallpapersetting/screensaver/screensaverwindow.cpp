@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2023 UnionTech Software Technology Co., Ltd.
+// SPDX-FileCopyrightText: 2023-2026 UnionTech Software Technology Co., Ltd.
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -84,6 +84,9 @@ void ScreensaverWindow::initialize(ScreensaverProvider *ptr)
     connect(region, &DRegionMonitor::keyPress, this, &ScreensaverWindow::stopPreview, Qt::QueuedConnection);
 
     connect(provider, &ScreensaverProvider::imageChanged, this, &ScreensaverWindow::repaintItem);
+    // provider 重新取数可能在非 UI 线程发出，必须排队到窗口线程再重建
+    connect(provider, &ScreensaverProvider::screensaverRefetched,
+            this, &ScreensaverWindow::onScreensaverRefetched, Qt::QueuedConnection);
 }
 
 void ScreensaverWindow::reset()
@@ -164,6 +167,15 @@ void ScreensaverWindow::repaintItem(const QString &it)
         return;
 
     listView->update(itemModel->itemIndex(it));
+}
+
+void ScreensaverWindow::onScreensaverRefetched()
+{
+    // 页面不可见时不用重建，下次进入页面时 reset() 会读取最新数据
+    if (!isVisible())
+        return;
+
+    reset();
 }
 
 void ScreensaverWindow::itemClicked(const ItemNodePtr &ptr)
